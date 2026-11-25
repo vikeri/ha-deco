@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from homeassistant import config_entries
@@ -16,6 +17,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import selector
+import aiohttp
 import voluptuous as vol
 
 from .__init__ import async_create_and_refresh_coordinators
@@ -60,6 +62,22 @@ def _get_scan_interval(data: dict[str:Any]) -> str:
         scan_interval = DEFAULT_SCAN_INTERVAL
 
     return str(scan_interval)
+
+
+def _normalize_host(data: dict[str:Any]) -> None:
+    """Accept a bare IP/hostname by defaulting to http://."""
+    host = data.get(CONF_HOST)
+    if isinstance(host, str):
+        host = host.strip().rstrip("/")
+        if host and "://" not in host:
+            host = f"http://{host}"
+        data[CONF_HOST] = host
+
+
+def _error_detail(err: Exception) -> str:
+    """Describe an error for the form without leaking the session token."""
+    text = re.sub(r"stok=[^/?&'\"\s]*", "stok=<redacted>", str(err))
+    return f"{type(err).__name__}: {text}"[:300]
 
 
 def _normalize_intervals(data: dict[str:Any]) -> None:
@@ -164,26 +182,28 @@ def _ensure_user_input_optionals(data: dict[str:Any]) -> None:
         data.setdefault(key, "")
 
 
-async def _async_test_credentials(hass: HomeAssistant, data: dict[str:Any]):
-    """Return form errors, or an empty dict if the credentials work."""
+async def _async_test_credentials(
+    hass: HomeAssistant, data: dict[str:Any]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """Return (form errors, description placeholders); no errors means success."""
     try:
         coordinators = await async_create_and_refresh_coordinators(hass, data)
         await asyncio.gather(
             coordinators[COORDINATOR_DECOS_KEY].async_shutdown(),
             coordinators[COORDINATOR_CLIENTS_KEY].async_shutdown(),
         )
-        return {}
+        return {}, {}
     except TimeoutException:
-        return {"base": "timeout_connect"}
+        return {"base": "timeout_connect"}, {}
     except ConfigEntryAuthFailed as err:
         _LOGGER.error("Error authenticating credentials: %s", err)
-        return {"base": "invalid_auth"}
-    except ConfigEntryNotReady as err:
-        _LOGGER.error("Error connection to host: %s", err)
-        return {"base": "invalid_host"}
+        return {"base": "invalid_auth"}, {}
+    except (ConfigEntryNotReady, aiohttp.ClientConnectorError, aiohttp.InvalidURL) as err:
+        _LOGGER.error("Error connecting to host: %s", err)
+        return {"base": "cannot_connect"}, {"error": _error_detail(err)}
     except Exception as err:
-        _LOGGER.error("Error testing credentials: %s", err)
-        return {"base": "unknown"}
+        _LOGGER.exception("Error testing credentials")
+        return {"base": "unknown"}, {"error": _error_detail(err)}
 
 
 class DecoPresenceFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
@@ -195,12 +215,15 @@ class DecoPresenceFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_user(self, user_input=None):
         """Handle a flow initialized by the user."""
         errors = {}
+        placeholders = {"error": ""}
 
         if user_input is not None:
+            _normalize_host(user_input)
             _normalize_intervals(user_input)
             errors = _validate_intervals(user_input)
             if not errors:
-                errors = await _async_test_credentials(self.hass, user_input)
+                errors, detail = await _async_test_credentials(self.hass, user_input)
+                placeholders.update(detail)
             if not errors:
                 _ensure_user_input_optionals(user_input)
                 return self.async_create_entry(
@@ -211,6 +234,7 @@ class DecoPresenceFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=vol.Schema(_get_schema(user_input)),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_reauth(self, user_input=None):
@@ -223,10 +247,12 @@ class DecoPresenceFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(self, user_input=None):
         """Dialog that informs the user that reauth is required."""
         errors = {}
+        placeholders = {"error": ""}
 
         if user_input is not None:
             data = {**self.reauth_entry.data, **user_input}
-            errors = await _async_test_credentials(self.hass, data)
+            errors, detail = await _async_test_credentials(self.hass, data)
+            placeholders.update(detail)
             if not errors:
                 self.hass.config_entries.async_update_entry(
                     self.reauth_entry, data=data
@@ -238,6 +264,7 @@ class DecoPresenceFlowHandler(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=vol.Schema(_get_auth_schema(self.reauth_entry.data)),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     @staticmethod
@@ -256,10 +283,12 @@ class DecoPresenceOptionsFlowHandler(config_entries.OptionsFlow):
     async def async_step_init(self, user_input: dict[str:Any] = None):
         """Handle a flow initialized by the user."""
         errors = {}
+        placeholders = {"error": ""}
         data = self._original_data
 
         if user_input is not None:
             _ensure_user_input_optionals(user_input)
+            _normalize_host(user_input)
             _normalize_intervals(user_input)
             data = {**self._original_data, **user_input}
             connection_settings_changed = any(
@@ -268,7 +297,8 @@ class DecoPresenceOptionsFlowHandler(config_entries.OptionsFlow):
             )
             errors = _validate_intervals(data)
             if connection_settings_changed and not errors:
-                errors = await _async_test_credentials(self.hass, data)
+                errors, detail = await _async_test_credentials(self.hass, data)
+                placeholders.update(detail)
             if not errors:
                 self.hass.config_entries.async_update_entry(
                     entry=self.config_entry,
@@ -282,4 +312,5 @@ class DecoPresenceOptionsFlowHandler(config_entries.OptionsFlow):
             step_id="init",
             data_schema=vol.Schema(_get_schema(data)),
             errors=errors,
+            description_placeholders=placeholders,
         )

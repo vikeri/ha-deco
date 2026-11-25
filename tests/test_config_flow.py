@@ -14,6 +14,7 @@ from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.data_entry_flow import _BaseFlowManagerView
+import aiohttp
 import pytest
 import voluptuous as vol
 
@@ -117,7 +118,7 @@ async def test_enable_new_client_trackers_defaults_off_and_can_be_saved(kind):
     submitted = schema(_data() | {CONF_ENABLE_NEW_CLIENT_TRACKERS: True})
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ):
         result = await _step(flow, kind, submitted)
 
@@ -168,7 +169,7 @@ async def test_valid_intervals_are_saved_without_clamping(kind, interval):
     submitted = vol.Schema(config_flow._get_schema({}))(_data(interval))
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ):
         result = await _step(flow, kind, submitted)
 
@@ -187,7 +188,7 @@ async def test_correcting_invalid_interval_finishes_flow(kind):
     flow, _entry = _flow(kind)
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ) as check:
         invalid = await _step(flow, kind, _data(5))
         check.assert_not_awaited()
@@ -212,7 +213,7 @@ async def test_reauth_keeps_name_settings():
     flow.async_abort = MagicMock(return_value={"type": "abort"})
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ) as check:
         result = await flow.async_step_reauth_confirm(
             {CONF_USERNAME: "admin", CONF_PASSWORD: "new-password"}
@@ -273,7 +274,7 @@ async def test_credentials_check_shuts_down_coordinators_on_success():
             }
         ),
     ) as create:
-        assert await config_flow._async_test_credentials(hass, _data()) == {}
+        assert await config_flow._async_test_credentials(hass, _data()) == ({}, {})
 
     create.assert_awaited_once_with(hass, _data())
     decos.async_shutdown.assert_awaited_once_with()
@@ -282,23 +283,59 @@ async def test_credentials_check_shuts_down_coordinators_on_success():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "error,expected",
+    "error,expected,detail",
     [
-        (TimeoutException(), "timeout_connect"),
-        (ConfigEntryAuthFailed(), "invalid_auth"),
-        (ConfigEntryNotReady(), "invalid_host"),
-        (RuntimeError("boom"), "unknown"),
+        (TimeoutException(), "timeout_connect", None),
+        (ConfigEntryAuthFailed(), "invalid_auth", None),
+        (ConfigEntryNotReady("down"), "cannot_connect", "ConfigEntryNotReady: down"),
+        (
+            aiohttp.InvalidURL("192.168.68.1/cgi-bin/luci/;stok=abc123/login"),
+            "cannot_connect",
+            "InvalidURL: 192.168.68.1/cgi-bin/luci/;stok=<redacted>/login",
+        ),
+        (RuntimeError("boom"), "unknown", "RuntimeError: boom"),
     ],
 )
-async def test_credentials_check_maps_errors(error, expected):
+async def test_credentials_check_maps_errors(error, expected, detail):
     with patch.object(
         config_flow,
         "async_create_and_refresh_coordinators",
         AsyncMock(side_effect=error),
     ):
-        assert await config_flow._async_test_credentials(MagicMock(), _data()) == {
-            "base": expected
-        }
+        errors, placeholders = await config_flow._async_test_credentials(
+            MagicMock(), _data()
+        )
+    assert errors == {"base": expected}
+    assert placeholders == ({} if detail is None else {"error": detail})
+
+
+@pytest.mark.parametrize(
+    "host,expected",
+    [
+        ("192.168.68.1", "http://192.168.68.1"),
+        (" 192.168.68.1/ ", "http://192.168.68.1"),
+        ("https://192.168.68.1", "https://192.168.68.1"),
+        ("http://deco.lan/", "http://deco.lan"),
+    ],
+)
+def test_host_without_scheme_defaults_to_http(host, expected):
+    data = {config_flow.CONF_HOST: host}
+    config_flow._normalize_host(data)
+    assert data[config_flow.CONF_HOST] == expected
+
+
+@pytest.mark.asyncio
+async def test_user_flow_shows_unexpected_error_detail():
+    flow, _entry = _flow("user")
+    submitted = vol.Schema(config_flow._get_schema({}))(_data())
+    with patch.object(
+        config_flow,
+        "_async_test_credentials",
+        AsyncMock(return_value=({"base": "unknown"}, {"error": "KeyError: 'stok'"})),
+    ):
+        result = await flow.async_step_user(dict(submitted))
+    assert result["errors"] == {"base": "unknown"}
+    assert result["description_placeholders"] == {"error": "KeyError: 'stok'"}
 
 
 @pytest.mark.asyncio
@@ -309,7 +346,7 @@ async def test_user_flow_shows_credential_errors_and_persists_optionals():
     with patch.object(
         config_flow,
         "_async_test_credentials",
-        AsyncMock(return_value={"base": "invalid_auth"}),
+        AsyncMock(return_value=({"base": "invalid_auth"}, {})),
     ):
         result = await flow.async_step_user(dict(submitted))
 
@@ -318,7 +355,7 @@ async def test_user_flow_shows_credential_errors_and_persists_optionals():
     flow.async_create_entry.assert_not_called()
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ):
         await flow.async_step_user(dict(submitted))
 
@@ -343,7 +380,7 @@ async def test_options_flow_only_checks_credentials_for_connection_changes(
     flow, entry = _flow("options")
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ) as check:
         result = await flow.async_step_init(_data() | changes)
 
@@ -364,7 +401,7 @@ async def test_options_flow_can_clear_client_prefix():
     flow._original_data = dict(entry.data)
 
     with patch.object(
-        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+        config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ):
         await flow.async_step_init(_data())
 
@@ -379,7 +416,7 @@ async def test_options_flow_shows_credential_errors():
     with patch.object(
         config_flow,
         "_async_test_credentials",
-        AsyncMock(return_value={"base": "invalid_host"}),
+        AsyncMock(return_value=({"base": "invalid_host"}, {})),
     ):
         result = await flow.async_step_init(_data() | {CONF_HOST: "http://bad"})
 
@@ -409,7 +446,7 @@ async def test_reauth_shows_confirm_form_and_reports_errors():
     with patch.object(
         config_flow,
         "_async_test_credentials",
-        AsyncMock(return_value={"base": "invalid_auth"}),
+        AsyncMock(return_value=({"base": "invalid_auth"}, {})),
     ):
         result = await flow.async_step_reauth_confirm(
             {CONF_USERNAME: "admin", CONF_PASSWORD: "wrong"}
