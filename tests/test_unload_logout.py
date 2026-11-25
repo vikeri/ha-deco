@@ -7,14 +7,12 @@ from unittest.mock import MagicMock
 import aiohttp
 import pytest
 
-from custom_components.tplink_deco import async_unload_entry
-from custom_components.tplink_deco.api import TplinkDecoApi
-from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
-from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
-from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
-from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
-from custom_components.tplink_deco.const import DOMAIN
-from custom_components.tplink_deco.const import PLATFORMS
+from custom_components.deco_presence import async_unload_entry
+from custom_components.deco_presence.api import TplinkDecoApi
+from custom_components.deco_presence.const import COORDINATOR_CLIENTS_KEY
+from custom_components.deco_presence.const import COORDINATOR_DECOS_KEY
+from custom_components.deco_presence.const import DOMAIN
+from custom_components.deco_presence.const import PLATFORMS
 
 
 @pytest.fixture
@@ -93,13 +91,12 @@ def _coordinator(name: str, events: list[str], *, close: bool = False):
 async def test_unload_cleans_up_after_platforms_unload():
     events = []
     entry = SimpleNamespace(entry_id="entry")
-    deco = _coordinator("deco", events, close=True)
+    deco = _coordinator("deco", events)
     clients = _coordinator("clients", events, close=True)
-    mobile = _coordinator("mobile", events)
-    wireless = _coordinator("wireless", events)
     deco.api.async_logout = AsyncMock(side_effect=lambda: events.append("logout"))
 
-    async def unload_platform(_entry, _platform):
+    async def unload_platforms(_entry, platforms):
+        assert platforms == PLATFORMS
         events.append("platform_unload")
         return True
 
@@ -109,23 +106,18 @@ async def test_unload_cleans_up_after_platforms_unload():
             entry.entry_id: {
                 COORDINATOR_DECOS_KEY: deco,
                 COORDINATOR_CLIENTS_KEY: clients,
-                COORDINATOR_MOBILE_KEY: mobile,
-                COORDINATOR_WIRELESS_KEY: wireless,
             }
         }
     }
-    hass.config_entries.async_forward_entry_unload = AsyncMock(
-        side_effect=unload_platform
+    hass.config_entries.async_unload_platforms = AsyncMock(
+        side_effect=unload_platforms
     )
 
     assert await async_unload_entry(hass, entry) is True
     assert events == [
-        *(["platform_unload"] * len(PLATFORMS)),
+        "platform_unload",
         "deco_shutdown",
         "clients_shutdown",
-        "mobile_shutdown",
-        "wireless_shutdown",
-        "deco_close",
         "clients_close",
         "logout",
     ]
@@ -135,29 +127,32 @@ async def test_unload_cleans_up_after_platforms_unload():
 @pytest.mark.asyncio
 async def test_failed_platform_unload_keeps_runtime_and_session():
     entry = SimpleNamespace(entry_id="entry")
-    coordinators = [
-        _coordinator(name, []) for name in ("deco", "clients", "mobile", "wireless")
-    ]
-    deco, clients, mobile, wireless = coordinators
-    deco.async_close = AsyncMock()
-    clients.async_close = AsyncMock()
+    deco = _coordinator("deco", [])
+    clients = _coordinator("clients", [], close=True)
     deco.api.async_logout = AsyncMock()
 
     entry_data = {
         COORDINATOR_DECOS_KEY: deco,
         COORDINATOR_CLIENTS_KEY: clients,
-        COORDINATOR_MOBILE_KEY: mobile,
-        COORDINATOR_WIRELESS_KEY: wireless,
     }
     hass = MagicMock()
     hass.data = {DOMAIN: {entry.entry_id: entry_data}}
-    hass.config_entries.async_forward_entry_unload = AsyncMock(return_value=False)
+    hass.config_entries.async_unload_platforms = AsyncMock(return_value=False)
 
     assert await async_unload_entry(hass, entry) is False
     assert hass.data[DOMAIN][entry.entry_id] is entry_data
-    for coordinator in coordinators:
-        coordinator.async_shutdown.assert_not_awaited()
-    deco.async_close.assert_not_awaited()
+    deco.async_shutdown.assert_not_awaited()
+    clients.async_shutdown.assert_not_awaited()
     clients.async_close.assert_not_awaited()
     deco.api.async_logout.assert_not_awaited()
-    hass.services.async_remove.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unload_without_runtime_data_is_a_no_op():
+    entry = SimpleNamespace(entry_id="entry")
+    hass = MagicMock()
+    hass.data = {}
+    hass.config_entries.async_unload_platforms = AsyncMock()
+
+    assert await async_unload_entry(hass, entry) is True
+    hass.config_entries.async_unload_platforms.assert_not_awaited()

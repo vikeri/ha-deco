@@ -1,4 +1,4 @@
-"""Regression tests for serializable forms and Deco status intervals."""
+"""Regression tests for serializable forms and device list intervals."""
 
 import json
 from types import SimpleNamespace
@@ -11,20 +11,21 @@ from homeassistant.const import CONF_HOST
 from homeassistant.const import CONF_PASSWORD
 from homeassistant.const import CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers.data_entry_flow import _BaseFlowManagerView
 import pytest
 import voluptuous as vol
 
-from custom_components.tplink_deco import config_flow
-from custom_components.tplink_deco.const import CONF_CLIENT_POSTFIX
-from custom_components.tplink_deco.const import CONF_CLIENT_PREFIX
-from custom_components.tplink_deco.const import CONF_DECO_POSTFIX
-from custom_components.tplink_deco.const import CONF_DECO_PREFIX
-from custom_components.tplink_deco.const import CONF_DEVICE_LIST_INTERVAL
-from custom_components.tplink_deco.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
-from custom_components.tplink_deco.const import CONF_SYSLOG_ENABLED
-from custom_components.tplink_deco.const import CONF_SYSLOG_HOST
-from custom_components.tplink_deco.const import DOMAIN
+from custom_components.deco_presence import config_flow
+from custom_components.deco_presence.const import CONF_CLIENT_POSTFIX
+from custom_components.deco_presence.const import CONF_CLIENT_PREFIX
+from custom_components.deco_presence.const import CONF_DEVICE_LIST_INTERVAL
+from custom_components.deco_presence.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
+from custom_components.deco_presence.const import COORDINATOR_CLIENTS_KEY
+from custom_components.deco_presence.const import COORDINATOR_DECOS_KEY
+from custom_components.deco_presence.const import DOMAIN
+from custom_components.deco_presence.exceptions import TimeoutException
 
 
 def _data(interval=30):
@@ -40,10 +41,10 @@ def _data(interval=30):
 def _flow(kind):
     entry = SimpleNamespace(entry_id="test-entry", data=_data())
     if kind == "user":
-        flow = config_flow.TplinkDecoFlowHandler()
+        flow = config_flow.DecoPresenceFlowHandler()
         flow.handler = DOMAIN
     else:
-        flow = config_flow.TplinkDecoOptionsFlowHandler(entry)
+        flow = config_flow.DecoPresenceOptionsFlowHandler(entry)
         flow.handler = entry.entry_id
     flow.flow_id = "test-flow"
     flow.hass = MagicMock()
@@ -197,32 +198,12 @@ async def test_correcting_invalid_interval_finishes_flow(kind):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("kind", ["user", "options"])
-async def test_interval_validation_does_not_hide_syslog_validation(kind):
-    flow, _entry = _flow(kind)
-    submitted = _data(5) | {CONF_SYSLOG_ENABLED: True, CONF_SYSLOG_HOST: ""}
-
-    with patch.object(config_flow, "_async_test_credentials", AsyncMock()) as check:
-        result = await _step(flow, kind, submitted)
-
-    assert result["errors"] == {
-        CONF_DEVICE_LIST_INTERVAL: "invalid_device_list_interval",
-        CONF_SYSLOG_HOST: "syslog_host_required",
-    }
-    check.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_reauth_keeps_name_and_syslog_settings():
+async def test_reauth_keeps_name_settings():
     flow, entry = _flow("user")
     entry.data.update(
         {
             CONF_CLIENT_PREFIX: "Wi-Fi",
             CONF_CLIENT_POSTFIX: "Client",
-            CONF_DECO_PREFIX: "Mesh",
-            CONF_DECO_POSTFIX: "Deco",
-            CONF_SYSLOG_ENABLED: True,
-            CONF_SYSLOG_HOST: "192.0.2.10",
         }
     )
     expected = entry.data | {CONF_PASSWORD: "new-password"}
@@ -242,6 +223,7 @@ async def test_reauth_keeps_name_and_syslog_settings():
     flow.hass.config_entries.async_update_entry.assert_called_once_with(
         entry, data=expected
     )
+    flow.hass.config_entries.async_reload.assert_awaited_once_with(entry.entry_id)
 
 
 def test_schema_rejects_negative_interval():
@@ -249,3 +231,199 @@ def test_schema_rejects_negative_interval():
 
     with pytest.raises(vol.Invalid):
         schema(_data(-1))
+
+
+@pytest.mark.parametrize(
+    "data,scan_interval,device_list_interval",
+    [
+        ({CONF_SCAN_INTERVAL: "bad"}, "30", 30),
+        ({CONF_SCAN_INTERVAL: None}, "30", 30),
+        ({CONF_SCAN_INTERVAL: 45}, "30", 30),
+        ({CONF_SCAN_INTERVAL: 60}, "60", 60),
+        ({CONF_SCAN_INTERVAL: 60, CONF_DEVICE_LIST_INTERVAL: "bad"}, "60", 60),
+        ({CONF_SCAN_INTERVAL: 60, CONF_DEVICE_LIST_INTERVAL: -5}, "60", 60),
+        ({CONF_SCAN_INTERVAL: 60, CONF_DEVICE_LIST_INTERVAL: 0}, "60", 0),
+    ],
+)
+def test_schema_defaults_fall_back_for_invalid_stored_intervals(
+    data, scan_interval, device_list_interval
+):
+    fields = {
+        item["name"]: item
+        for item in _serialize(vol.Schema(config_flow._get_schema(data)))
+    }
+
+    assert fields[CONF_SCAN_INTERVAL]["default"] == scan_interval
+    assert fields[CONF_DEVICE_LIST_INTERVAL]["default"] == device_list_interval
+
+
+@pytest.mark.asyncio
+async def test_credentials_check_shuts_down_coordinators_on_success():
+    decos = MagicMock(async_shutdown=AsyncMock())
+    clients = MagicMock(async_shutdown=AsyncMock())
+    hass = MagicMock()
+
+    with patch.object(
+        config_flow,
+        "async_create_and_refresh_coordinators",
+        AsyncMock(
+            return_value={
+                COORDINATOR_DECOS_KEY: decos,
+                COORDINATOR_CLIENTS_KEY: clients,
+            }
+        ),
+    ) as create:
+        assert await config_flow._async_test_credentials(hass, _data()) == {}
+
+    create.assert_awaited_once_with(hass, _data())
+    decos.async_shutdown.assert_awaited_once_with()
+    clients.async_shutdown.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        (TimeoutException(), "timeout_connect"),
+        (ConfigEntryAuthFailed(), "invalid_auth"),
+        (ConfigEntryNotReady(), "invalid_host"),
+        (RuntimeError("boom"), "unknown"),
+    ],
+)
+async def test_credentials_check_maps_errors(error, expected):
+    with patch.object(
+        config_flow,
+        "async_create_and_refresh_coordinators",
+        AsyncMock(side_effect=error),
+    ):
+        assert await config_flow._async_test_credentials(MagicMock(), _data()) == {
+            "base": expected
+        }
+
+
+@pytest.mark.asyncio
+async def test_user_flow_shows_credential_errors_and_persists_optionals():
+    flow, _entry = _flow("user")
+    submitted = vol.Schema(config_flow._get_schema({}))(_data())
+
+    with patch.object(
+        config_flow,
+        "_async_test_credentials",
+        AsyncMock(return_value={"base": "invalid_auth"}),
+    ):
+        result = await flow.async_step_user(dict(submitted))
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_auth"}
+    flow.async_create_entry.assert_not_called()
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ):
+        await flow.async_step_user(dict(submitted))
+
+    saved = flow.async_create_entry.call_args.kwargs["data"]
+    assert flow.async_create_entry.call_args.kwargs["title"] == _data()[CONF_HOST]
+    assert saved[CONF_CLIENT_PREFIX] == ""
+    assert saved[CONF_CLIENT_POSTFIX] == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "changes,checked",
+    [
+        ({CONF_CLIENT_PREFIX: "Wi-Fi"}, False),
+        ({CONF_HOST: "http://192.0.2.2"}, True),
+        ({CONF_PASSWORD: "other-password"}, True),
+    ],
+)
+async def test_options_flow_only_checks_credentials_for_connection_changes(
+    changes, checked
+):
+    flow, entry = _flow("options")
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ) as check:
+        result = await flow.async_step_init(_data() | changes)
+
+    assert result["type"] == "create_entry"
+    assert check.await_count == int(checked)
+    update = flow.hass.config_entries.async_update_entry.call_args.kwargs
+    assert update["entry"] is entry
+    assert update["title"] == update["data"][CONF_HOST]
+    assert update["options"] == {}
+    expected_prefix = changes.get(CONF_CLIENT_PREFIX, "")
+    assert update["data"][CONF_CLIENT_PREFIX] == expected_prefix
+
+
+@pytest.mark.asyncio
+async def test_options_flow_can_clear_client_prefix():
+    flow, entry = _flow("options")
+    entry.data[CONF_CLIENT_PREFIX] = "Wi-Fi"
+    flow._original_data = dict(entry.data)
+
+    with patch.object(
+        config_flow, "_async_test_credentials", AsyncMock(return_value={})
+    ):
+        await flow.async_step_init(_data())
+
+    saved = flow.hass.config_entries.async_update_entry.call_args.kwargs["data"]
+    assert saved[CONF_CLIENT_PREFIX] == ""
+
+
+@pytest.mark.asyncio
+async def test_options_flow_shows_credential_errors():
+    flow, _entry = _flow("options")
+
+    with patch.object(
+        config_flow,
+        "_async_test_credentials",
+        AsyncMock(return_value={"base": "invalid_host"}),
+    ):
+        result = await flow.async_step_init(_data() | {CONF_HOST: "http://bad"})
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_host"}
+    flow.hass.config_entries.async_update_entry.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_reauth_shows_confirm_form_and_reports_errors():
+    flow, entry = _flow("user")
+    entry.title = entry.data[CONF_HOST]
+    flow.context = {"source": "reauth", "entry_id": entry.entry_id}
+    flow.hass.config_entries.async_get_entry.return_value = entry
+
+    result = await flow.async_step_reauth({})
+
+    flow.hass.config_entries.async_get_entry.assert_called_once_with(entry.entry_id)
+    assert flow.reauth_entry is entry
+    assert result["type"] == "form"
+    assert result["step_id"] == "reauth_confirm"
+    assert vol.Schema(result["data_schema"].schema)({}) == {
+        CONF_USERNAME: "admin",
+        CONF_PASSWORD: "test-password",
+    }
+
+    with patch.object(
+        config_flow,
+        "_async_test_credentials",
+        AsyncMock(return_value={"base": "invalid_auth"}),
+    ):
+        result = await flow.async_step_reauth_confirm(
+            {CONF_USERNAME: "admin", CONF_PASSWORD: "wrong"}
+        )
+
+    assert result["type"] == "form"
+    assert result["errors"] == {"base": "invalid_auth"}
+    flow.hass.config_entries.async_update_entry.assert_not_called()
+
+
+def test_options_flow_handler_is_registered():
+    entry = SimpleNamespace(data=_data())
+
+    handler = config_flow.DecoPresenceFlowHandler.async_get_options_flow(entry)
+
+    assert isinstance(handler, config_flow.DecoPresenceOptionsFlowHandler)
+    assert handler._original_data == _data()

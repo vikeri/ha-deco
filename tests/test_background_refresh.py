@@ -1,4 +1,4 @@
-"""Tests for initial coordinator background refreshes."""
+"""Tests for entry setup, initial background refreshes, and reloads."""
 
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -7,31 +7,24 @@ from unittest.mock import patch
 
 import pytest
 
-from custom_components.tplink_deco import async_setup_entry
-from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
-from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
-from custom_components.tplink_deco.const import COORDINATOR_MOBILE_KEY
-from custom_components.tplink_deco.const import COORDINATOR_WIRELESS_KEY
+from custom_components.deco_presence import async_setup_entry
+from custom_components.deco_presence import update_listener
+from custom_components.deco_presence.const import COORDINATOR_CLIENTS_KEY
+from custom_components.deco_presence.const import COORDINATOR_DECOS_KEY
+from custom_components.deco_presence.const import DOMAIN
+from custom_components.deco_presence.const import PLATFORMS
 
 
 @pytest.mark.asyncio
-async def test_initial_optional_refreshes_remain_background_tasks():
-    """Ensure initial refreshes do not create foreground debouncer tasks."""
+async def test_initial_client_refresh_remains_background_task():
+    """Ensure the initial refresh does not create a foreground debouncer task."""
     deco_coordinator = MagicMock()
     clients_coordinator = MagicMock()
-    wireless_coordinator = MagicMock()
-    mobile_coordinator = MagicMock()
     clients_coordinator.async_refresh = AsyncMock()
-    wireless_coordinator.async_refresh = AsyncMock()
-    mobile_coordinator.async_refresh = AsyncMock()
     clients_coordinator.async_request_refresh = AsyncMock()
-    wireless_coordinator.async_request_refresh = AsyncMock()
-    mobile_coordinator.async_request_refresh = AsyncMock()
     coordinator_data = {
         COORDINATOR_DECOS_KEY: deco_coordinator,
         COORDINATOR_CLIENTS_KEY: clients_coordinator,
-        COORDINATOR_WIRELESS_KEY: wireless_coordinator,
-        COORDINATOR_MOBILE_KEY: mobile_coordinator,
     }
 
     scheduled_names = []
@@ -47,31 +40,30 @@ async def test_initial_optional_refreshes_remain_background_tasks():
     hass = SimpleNamespace(
         data={},
         config_entries=SimpleNamespace(async_forward_entry_setups=AsyncMock()),
-        services=SimpleNamespace(async_register=MagicMock()),
     )
 
-    with (
-        patch(
-            "custom_components.tplink_deco.async_create_config_data",
-            new=AsyncMock(return_value=coordinator_data),
-        ),
-        patch(
-            "custom_components.tplink_deco.async_setup_syslog_forwarder",
-            new=AsyncMock(return_value=None),
-        ),
+    with patch(
+        "custom_components.deco_presence.async_create_config_data",
+        new=AsyncMock(return_value=coordinator_data),
     ):
         assert await async_setup_entry(hass, config_entry) is True
 
-    deco_coordinator.api.async_get_blocked_clients.assert_not_called()
-
+    assert hass.data[DOMAIN][config_entry.entry_id] is coordinator_data
+    hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(
+        config_entry, PLATFORMS
+    )
     clients_coordinator.async_refresh.assert_called_once_with()
-    wireless_coordinator.async_refresh.assert_called_once_with()
-    mobile_coordinator.async_refresh.assert_called_once_with()
     clients_coordinator.async_request_refresh.assert_not_called()
-    wireless_coordinator.async_request_refresh.assert_not_called()
-    mobile_coordinator.async_request_refresh.assert_not_called()
-    assert scheduled_names == [
-        "tplink_deco initial client refresh",
-        "tplink_deco initial wireless refresh",
-        "tplink_deco initial mobile data refresh",
-    ]
+    assert scheduled_names == ["deco_presence initial client refresh"]
+    config_entry.async_on_unload.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_update_listener_reloads_entry():
+    hass = MagicMock()
+    hass.config_entries.async_reload = AsyncMock()
+    config_entry = SimpleNamespace(entry_id="entry")
+
+    await update_listener(hass, config_entry)
+
+    hass.config_entries.async_reload.assert_awaited_once_with("entry")

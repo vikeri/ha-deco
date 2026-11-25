@@ -1,5 +1,5 @@
 {
-  "name": "TP-Link Deco",
+  "name": "Deco Presence",
   "hacs": "1.7.0",
   "homeassistant": "2025.12.0",
   "render_readme": true

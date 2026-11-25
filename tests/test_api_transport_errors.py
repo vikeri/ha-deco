@@ -13,11 +13,11 @@ import aiohttp
 from aiohttp.client_reqrep import ConnectionKey
 import pytest
 
-from custom_components.tplink_deco.api import TplinkDecoApi
-from custom_components.tplink_deco.api import aes_encrypt
-from custom_components.tplink_deco.exceptions import EmptyDataException
-from custom_components.tplink_deco.exceptions import TransientConnectionException
-from custom_components.tplink_deco.exceptions import UnexpectedApiException
+from custom_components.deco_presence.api import TplinkDecoApi
+from custom_components.deco_presence.api import aes_encrypt
+from custom_components.deco_presence.exceptions import EmptyDataException
+from custom_components.deco_presence.exceptions import TransientConnectionException
+from custom_components.deco_presence.exceptions import UnexpectedApiException
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ async def test_async_list_devices_retry_after_disconnect_does_not_relogin(
     api.async_login = AsyncMock(side_effect=login)
 
     with patch(
-        "custom_components.tplink_deco.api.asyncio.sleep", new_callable=AsyncMock
+        "custom_components.deco_presence.api.asyncio.sleep", new_callable=AsyncMock
     ):
         result = await api.async_list_devices()
 
@@ -418,7 +418,7 @@ async def test_authenticated_http_500_retains_auth_session(api, mock_session, ca
     _authenticate(api)
     saved_stok = api._stok
     saved_cookie = api._cookie
-    caplog.set_level(logging.DEBUG, logger="custom_components.tplink_deco.api")
+    caplog.set_level(logging.DEBUG, logger="custom_components.deco_presence.api")
 
     response = _response({})
     response.status = 500

@@ -1,0 +1,14 @@
+{
+  "domain": "deco_presence",
+  "name": "Deco Presence",
+  "codeowners": ["@vikeri"],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/vikeri/ha-deco/tree/presence-only",
+  "integration_type": "hub",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/vikeri/ha-deco/issues",
+  "loggers": ["custom_components.deco_presence"],
+  "requirements": ["pycryptodome>=3.12.0"],
+  "version": "1.0.0"
+}

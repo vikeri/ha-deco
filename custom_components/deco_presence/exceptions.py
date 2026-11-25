@@ -1,4 +1,4 @@
-"""TPLink Deco Exceptions"""
+"""Deco Presence exceptions."""
 
 
 class EmptyDataException(Exception):
@@ -29,7 +29,7 @@ class TimeoutException(Exception):
     def __init__(self, message=""):
         super().__init__(
             "Timeout exception. If you get a lot of these see"
-            f" https://github.com/dkwolf1/ha-deco#timeout-error. {message}"
+            f" https://github.com/vikeri/ha-deco/tree/presence-only#timeout-error. {message}"
         )
 
 
@@ -40,6 +40,3 @@ class TransientConnectionException(Exception):
 class UnexpectedApiException(Exception):
     """Unexpected API exception"""
 
-
-class UnsupportedFirmwareException(UnexpectedApiException):
-    """The Deco firmware doesn't support the requested call."""

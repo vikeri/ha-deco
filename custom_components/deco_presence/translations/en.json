@@ -1,0 +1,70 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Use the credentials for the Deco admin web portal.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "interval_seconds": "Seconds between client updates",
+          "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",
+          "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",
+          "timeout_seconds": "Timeout seconds",
+          "timeout_error_retries": "Timeout error retry count",
+          "verify_ssl": "Verify SSL certificate is valid",
+          "link_client_devices": "Link client trackers to devices by MAC address",
+          "enable_new_client_trackers": "Enable trackers for new clients",
+          "client_prefix": "Client name prefix",
+          "client_postfix": "Client name postfix"
+        }
+      },
+      "reauth_confirm": {
+        "description": "Problem with login credentials. This may be caused by logging in on a separate device.",
+        "data": {
+          "username": "Username",
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid authentication",
+      "invalid_host": "Invalid hostname or IP address",
+      "timeout_connect": "Timeout establishing connection",
+      "unknown": "Unexpected error",
+      "invalid_device_list_interval": "Enter 0 to disable automatic Deco node list updates, or an interval of at least 10 seconds."
+    },
+    "abort": {
+      "reauth_successful": "Re-authentication was successful"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Use the credentials for the Deco admin web portal.",
+        "data": {
+          "host": "Host",
+          "username": "Username",
+          "password": "Password",
+          "interval_seconds": "Seconds between client updates",
+          "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",
+          "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",
+          "timeout_seconds": "Timeout seconds",
+          "timeout_error_retries": "Timeout error retry count",
+          "verify_ssl": "Verify SSL certificate is valid",
+          "link_client_devices": "Link client trackers to devices by MAC address",
+          "enable_new_client_trackers": "Enable trackers for new clients",
+          "client_prefix": "Client name prefix",
+          "client_postfix": "Client name postfix"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Invalid authentication",
+      "invalid_host": "Invalid hostname or IP address",
+      "timeout_connect": "Timeout establishing connection",
+      "unknown": "Unexpected error",
+      "invalid_device_list_interval": "Enter 0 to disable automatic Deco node list updates, or an interval of at least 10 seconds."
+    }
+  }
+}

@@ -1,106 +1,188 @@
-"""Tests for Deco node and client trackers."""
+"""Tests for Deco client presence trackers."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 from unittest.mock import MagicMock
 from unittest.mock import patch
 
+from homeassistant.components.device_tracker.const import ATTR_IP
+from homeassistant.components.device_tracker.const import ATTR_MAC
+from homeassistant.components.device_tracker.const import SourceType
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 import pytest
 
-from custom_components.tplink_deco import device_tracker
-from custom_components.tplink_deco.const import ATTR_DECO_DEVICE
-from custom_components.tplink_deco.const import ATTR_DECO_MAC
-from custom_components.tplink_deco.const import CONF_CLIENT_POSTFIX
-from custom_components.tplink_deco.const import CONF_CLIENT_PREFIX
-from custom_components.tplink_deco.const import CONF_DECO_POSTFIX
-from custom_components.tplink_deco.const import CONF_DECO_PREFIX
-from custom_components.tplink_deco.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
-from custom_components.tplink_deco.const import COORDINATOR_CLIENTS_KEY
-from custom_components.tplink_deco.const import COORDINATOR_DECOS_KEY
-from custom_components.tplink_deco.const import DOMAIN
-from custom_components.tplink_deco.coordinator import TpLinkDeco
-from custom_components.tplink_deco.coordinator import TpLinkDecoClient
-from custom_components.tplink_deco.coordinator import TpLinkDecoData
+from custom_components.deco_presence import device_tracker
+from custom_components.deco_presence.const import ATTR_CONNECTION_TYPE
+from custom_components.deco_presence.const import ATTR_DECO_DEVICE
+from custom_components.deco_presence.const import ATTR_DECO_MAC
+from custom_components.deco_presence.const import ATTR_INTERFACE
+from custom_components.deco_presence.const import ATTR_UI_DEVICE_NAME
+from custom_components.deco_presence.const import CONF_CLIENT_POSTFIX
+from custom_components.deco_presence.const import CONF_CLIENT_PREFIX
+from custom_components.deco_presence.const import CONF_ENABLE_NEW_CLIENT_TRACKERS
+from custom_components.deco_presence.const import CONF_LINK_CLIENT_DEVICES
+from custom_components.deco_presence.const import COORDINATOR_CLIENTS_KEY
+from custom_components.deco_presence.const import COORDINATOR_DECOS_KEY
+from custom_components.deco_presence.const import DOMAIN
+from custom_components.deco_presence.const import SIGNAL_CLIENT_ADDED
+from custom_components.deco_presence.coordinator import TpLinkDeco
+from custom_components.deco_presence.coordinator import TpLinkDecoClient
+from custom_components.deco_presence.coordinator import TpLinkDecoData
+
+CLIENT_MAC = "AA:BB:CC:DD:EE:01"
+DECO_MAC = "02:00:00:00:00:01"
 
 
-def _node(number, name, **fields):
-    deco = TpLinkDeco(f"02:00:00:00:00:{number:02x}")
-    deco.update({"group_status": "connected", "custom_nickname": name, **fields})
-    return deco
+def _decos():
+    deco = TpLinkDeco(DECO_MAC)
+    deco.update({"custom_nickname": "Lounge", "role": "master"})
+    return MagicMock(data=TpLinkDecoData(deco, {deco.mac: deco}))
 
 
-def _topology(*nodes):
-    return TpLinkDecoData(
-        next((node for node in nodes if node.master), None),
-        {node.mac: node for node in nodes},
+def _online_client():
+    client = TpLinkDecoClient(CLIENT_MAC)
+    client.update(
+        {
+            "name": "Phone",
+            "ip": "192.168.0.50",
+            "online": True,
+            "connection_type": "band5",
+            "interface": "main",
+        },
+        DECO_MAC,
+        None,
     )
+    return client
 
 
-def test_satellite_tracker_reports_actual_uplink_in_wireless_chain():
-    main = _node(1, "Cellar", role="master", bssid_5g="00:00:00:26:B2:75")
-    lounge = _node(
-        2, "Lounge", bssid_5g="00:00:00:05:78:41", bssid_sta_5g="02-00-00-26-b2-75"
+def _tracker(client, *, prefix="", postfix="", link=True, enabled=False):
+    return device_tracker.DecoClientDeviceTracker(
+        _decos(),
+        MagicMock(),
+        client,
+        prefix,
+        postfix,
+        link,
+        enabled_by_default=enabled,
     )
-    study = _node(3, "Study", bssid_sta_5g="02-00-00-05-78-41")
-    coordinator = MagicMock(data=_topology(study, main, lounge))
-    tracker = device_tracker.TplinkDecoDeviceTracker(coordinator, study, "", "")
-    assert coordinator.data.uplinks == {lounge.mac: main.mac, study.mac: lounge.mac}
-    assert tracker.extra_state_attributes[ATTR_DECO_MAC] == lounge.mac
-    assert tracker.extra_state_attributes[ATTR_DECO_DEVICE] == "Lounge"
-
-    lounge.online = False
-    coordinator.data = _topology(study, main, lounge)
-    assert ATTR_DECO_MAC not in tracker.extra_state_attributes
-    assert ATTR_DECO_DEVICE not in tracker.extra_state_attributes
-
-
-def test_explicit_uplink_takes_priority_and_works_on_ethernet():
-    main = _node(1, "Main", role="master", bssid_5g="02:00:00:00:01:01")
-    parent = _node(2, "Switch side", device_id="parent")
-    child = _node(
-        3,
-        "Child",
-        parent_device_id="parent",
-        connection_type=["ethernet"],
-        bssid_sta_5g=main.bssid_band5,
-    )
-    assert _topology(main, parent, child).uplinks == {child.mac: parent.mac}
-    child.parent_device_id = None
-    assert _topology(main, parent, child).uplinks == {}
-
-
-def test_exact_bssid_match_wins_over_unique_suffix_and_ambiguity_is_not_guessed():
-    main = _node(1, "Main", role="master", bssid_5g="00:00:00:00:01:01")
-    parent = _node(2, "Parent", bssid_5g="02:00:00:00:01:01")
-    child = _node(3, "Child", bssid_sta_5g="02:00:00:00:01:01")
-    assert _topology(main, parent, child).uplinks == {child.mac: parent.mac}
-    child.backhaul_bssid_band5 = "06:00:00:00:01:01"
-    assert _topology(main, parent, child).uplinks == {}
-
-
-def test_conflicting_band_matches_are_not_guessed():
-    main = _node(1, "Main", role="master", bssid_2g="02:00:00:00:01:01")
-    parent = _node(2, "Parent", bssid_5g="02:00:00:00:01:02")
-    child = _node(
-        3, "Child", bssid_sta_2g=main.bssid_band2_4, bssid_sta_5g=parent.bssid_band5
-    )
-    assert _topology(main, parent, child).uplinks == {}
 
 
 @pytest.mark.parametrize(
-    "bssid", [None, "00:00:00:00:00:00", "FF:FF:FF:FF:FF:FF", "bad"]
+    "prefix,postfix,expected",
+    [
+        ("", "", "Phone"),
+        ("Wi-Fi", "", "Wi-Fi Phone"),
+        ("", "Client", "Phone Client"),
+        ("Wi-Fi", "Client", "Wi-Fi Phone Client"),
+    ],
 )
-def test_placeholder_or_invalid_bssid_does_not_match(bssid):
-    main = _node(1, "Main", role="master", bssid_5g=bssid)
-    child = _node(2, "Child", bssid_sta_5g=bssid)
-    assert _topology(main, child).uplinks == {}
+def test_client_tracker_name_uses_prefix_and_postfix(prefix, postfix, expected):
+    tracker = _tracker(_online_client(), prefix=prefix, postfix=postfix)
+
+    assert tracker.hostname == expected
+    assert tracker.extra_state_attributes[ATTR_UI_DEVICE_NAME] == expected
 
 
-def test_explicit_cycles_and_self_links_are_ignored():
-    main = _node(1, "Main", role="master")
-    first = _node(2, "First", device_id="first", parent_device_id="second")
-    second = _node(3, "Second", device_id="second", parent_device_id="first")
-    third = _node(4, "Third", device_id="third", parent_device_id="third")
-    assert _topology(main, first, second, third).uplinks == {}
+def test_client_tracker_reports_connection_details():
+    tracker = _tracker(_online_client())
+
+    assert tracker.unique_id == CLIENT_MAC
+    assert tracker.mac_address == CLIENT_MAC
+    assert tracker.ip_address == "192.168.0.50"
+    assert tracker.source_type == SourceType.ROUTER
+    assert tracker.is_connected is True
+    assert tracker.icon == "mdi:lan-connect"
+    assert tracker.extra_state_attributes == {
+        ATTR_CONNECTION_TYPE: "band5",
+        ATTR_INTERFACE: "main",
+        ATTR_DECO_DEVICE: "Lounge",
+        ATTR_DECO_MAC: DECO_MAC,
+        ATTR_UI_DEVICE_NAME: "Phone",
+    }
+
+
+def test_unlinked_client_tracker_exposes_mac_as_attribute():
+    tracker = _tracker(_online_client(), link=False)
+
+    # Without a MAC, Home Assistant does not link the tracker to a device.
+    assert tracker.mac_address is None
+    assert tracker.unique_id == CLIENT_MAC
+    assert tracker.extra_state_attributes[ATTR_MAC] == CLIENT_MAC
+
+
+def test_restored_client_tracker_without_details_is_away():
+    client = TpLinkDecoClient(CLIENT_MAC)
+    tracker = _tracker(client)
+
+    assert tracker.is_connected is False
+    assert tracker.icon == "mdi:lan-disconnect"
+    assert tracker.hostname is None
+    assert tracker.extra_state_attributes == {
+        ATTR_CONNECTION_TYPE: None,
+        ATTR_INTERFACE: None,
+        ATTR_DECO_DEVICE: None,
+        ATTR_DECO_MAC: None,
+        ATTR_UI_DEVICE_NAME: None,
+    }
+
+
+def test_coordinator_update_writes_state_only_when_client_has_details():
+    client = TpLinkDecoClient(CLIENT_MAC)
+    tracker = _tracker(client)
+    tracker.async_write_ha_state = MagicMock()
+
+    tracker._handle_coordinator_update()
+    tracker.async_write_ha_state.assert_not_called()
+
+    client.update({"name": "Laptop", "ip": "192.168.0.51"}, DECO_MAC, None)
+    tracker._handle_coordinator_update()
+
+    tracker.async_write_ha_state.assert_called_once_with()
+    assert tracker.hostname == "Laptop"
+    assert tracker.ip_address == "192.168.0.51"
+    assert tracker.extra_state_attributes[ATTR_DECO_DEVICE] == "Lounge"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("has_last_state", [False, True])
+@pytest.mark.parametrize(
+    "live_connection_type,expected_connection_type",
+    [(None, "band2_4"), ("wired", "wired")],
+)
+async def test_restore_fills_only_missing_attributes(
+    monkeypatch, has_last_state, live_connection_type, expected_connection_type
+):
+    monkeypatch.setattr(CoordinatorEntity, "async_added_to_hass", AsyncMock())
+    client = TpLinkDecoClient(CLIENT_MAC)
+    client.connection_type = live_connection_type
+    tracker = _tracker(client)
+    last_state = SimpleNamespace(
+        attributes={
+            ATTR_CONNECTION_TYPE: "band2_4",
+            ATTR_DECO_MAC: DECO_MAC,
+            ATTR_INTERFACE: "guest",
+            ATTR_IP: "192.168.0.60",
+        }
+    )
+    tracker.async_get_last_state = AsyncMock(
+        return_value=last_state if has_last_state else None
+    )
+    tracker.async_write_ha_state = MagicMock()
+
+    await tracker.async_added_to_hass()
+
+    if not has_last_state:
+        tracker.async_write_ha_state.assert_not_called()
+        assert tracker.ip_address is None
+        return
+    tracker.async_write_ha_state.assert_called_once_with()
+    attributes = tracker.extra_state_attributes
+    # Live client data wins over the restored state.
+    assert attributes[ATTR_CONNECTION_TYPE] == expected_connection_type
+    assert attributes[ATTR_INTERFACE] == "guest"
+    assert attributes[ATTR_DECO_MAC] == DECO_MAC
+    assert attributes[ATTR_DECO_DEVICE] == "Lounge"
+    assert tracker.ip_address == "192.168.0.60"
 
 
 @pytest.mark.asyncio
@@ -123,8 +205,6 @@ async def test_tracker_default_applies_to_initial_and_later_discovery(
     entry_data = {
         CONF_CLIENT_PREFIX: "",
         CONF_CLIENT_POSTFIX: "",
-        CONF_DECO_PREFIX: "",
-        CONF_DECO_POSTFIX: "",
     }
     if setting is not None:
         entry_data[CONF_ENABLE_NEW_CLIENT_TRACKERS] = setting
@@ -141,21 +221,59 @@ async def test_tracker_default_applies_to_initial_and_later_discovery(
     )
     add_entities = MagicMock()
 
-    with (
-        patch.object(device_tracker, "_async_setup_decos") as setup_decos,
-        patch.object(device_tracker, "async_dispatcher_connect"),
-    ):
+    with patch.object(device_tracker, "async_dispatcher_connect") as connect:
         await device_tracker.async_setup_entry(hass, entry, add_entities)
 
-    setup_decos.assert_called_once_with(hass, add_entities, decos, "", "")
     (initial,) = add_entities.call_args.args[0]
     assert initial.entity_registry_enabled_default is expected
+    (on_update,) = clients.async_add_listener.call_args.args
+    connect.assert_called_once_with(hass, SIGNAL_CLIENT_ADDED, on_update)
+    # Both subscriptions are released when the clients coordinator closes.
+    assert [call.args[0] for call in clients.on_close.call_args_list] == [
+        clients.async_add_listener.return_value,
+        connect.return_value,
+    ]
+
+    # Known clients are not added again.
+    on_update()
+    assert add_entities.call_count == 1
 
     clients.data[second.mac] = second
-    (on_update,) = clients.async_add_listener.call_args.args
     on_update()
 
     assert add_entities.call_count == 2
     (discovered,) = add_entities.call_args.args[0]
     assert discovered.unique_id == second.mac
     assert discovered.entity_registry_enabled_default is expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("setting", [None, False, True])
+async def test_setup_passes_naming_and_link_settings_to_trackers(setting):
+    client = _online_client()
+    clients = MagicMock(data={client.mac: client})
+    entry_data = {CONF_CLIENT_PREFIX: "Wi-Fi", CONF_CLIENT_POSTFIX: "Client"}
+    if setting is not None:
+        entry_data[CONF_LINK_CLIENT_DEVICES] = setting
+    entry = SimpleNamespace(entry_id="deco-entry", data=entry_data)
+    hass = SimpleNamespace(
+        data={
+            DOMAIN: {
+                entry.entry_id: {
+                    COORDINATOR_CLIENTS_KEY: clients,
+                    COORDINATOR_DECOS_KEY: _decos(),
+                }
+            }
+        }
+    )
+    add_entities = MagicMock()
+
+    with patch.object(device_tracker, "async_dispatcher_connect"):
+        await device_tracker.async_setup_entry(hass, entry, add_entities)
+
+    (tracker,) = add_entities.call_args.args[0]
+    assert tracker.hostname == "Wi-Fi Phone Client"
+    # Linking to Home Assistant devices is on by default.
+    expected_mac = None if setting is False else CLIENT_MAC
+    assert tracker.mac_address == expected_mac
+    assert tracker.extra_state_attributes[ATTR_DECO_DEVICE] == "Lounge"

@@ -1,0 +1,70 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "description": "Use the credentials for the Deco admin web portal.",
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "interval_seconds": "Seconds between client updates",
+          "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",
+          "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",
+          "timeout_seconds": "Timeout seconds",
+          "timeout_error_retries": "Timeout error retry count",
+          "verify_ssl": "Verify SSL certificate is valid",
+          "link_client_devices": "Link client trackers to devices by MAC address",
+          "enable_new_client_trackers": "Enable trackers for new clients",
+          "client_prefix": "Client name prefix",
+          "client_postfix": "Client name postfix"
+        }
+      },
+      "reauth_confirm": {
+        "description": "Problem with login credentials. This may be caused by logging in on a separate device.",
+        "data": {
+          "username": "[%key:common::config_flow::data::username%]",
+          "password": "[%key:common::config_flow::data::password%]"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "invalid_device_list_interval": "Enter 0 to disable automatic Deco node list updates, or an interval of at least 10 seconds."
+    },
+    "abort": {
+      "reauth_successful": "[%key:common::config_flow::abort::reauth_successful%]"
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "description": "Use the credentials for the Deco admin web portal.",
+        "data": {
+          "host": "[%key:common::config_flow::data::host%]",
+          "username": "[%key:common::config_flow::data::username%]",
+          "password": "[%key:common::config_flow::data::password%]",
+          "interval_seconds": "Seconds between client updates",
+          "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",
+          "consider_home": "Seconds to wait before marking a device tracker as not home after it is no longer seen.",
+          "timeout_seconds": "Timeout seconds",
+          "timeout_error_retries": "Timeout error retry count",
+          "verify_ssl": "Verify SSL certificate is valid",
+          "link_client_devices": "Link client trackers to devices by MAC address",
+          "enable_new_client_trackers": "Enable trackers for new clients",
+          "client_prefix": "Client name prefix",
+          "client_postfix": "Client name postfix"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "[%key:common::config_flow::error::invalid_auth%]",
+      "invalid_host": "[%key:common::config_flow::error::invalid_host%]",
+      "timeout_connect": "[%key:common::config_flow::error::timeout_connect%]",
+      "unknown": "[%key:common::config_flow::error::unknown%]",
+      "invalid_device_list_interval": "Enter 0 to disable automatic Deco node list updates, or an interval of at least 10 seconds."
+    }
+  }
+}
