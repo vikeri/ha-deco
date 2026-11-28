@@ -167,6 +167,14 @@ class FakeDeco:
         is_login = path == "login" and form == "login"
         session = None
         if not is_login:
+            # CSRF check like Deco X60 firmware: login is exempt, everything
+            # authenticated needs a same-origin Origin or Referer.
+            own_origin = f"{request.scheme}://{request.host}"
+            origin = request.headers.get("Origin", "")
+            referer = request.headers.get("Referer", "")
+            if origin != own_origin and not referer.startswith(own_origin + "/"):
+                self.forbidden.append(f"{path}?form={form}: no same-origin Origin/Referer")
+                raise web.HTTPForbidden()
             session = self.sessions.get(request.cookies.get("sysauth"))
             if session is None or session["stok"] != stok:
                 return web.json_response({"error_code": -5002})

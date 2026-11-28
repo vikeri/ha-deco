@@ -12,13 +12,17 @@ from urllib.parse import quote_plus
 from Crypto.Cipher import PKCS1_v1_5
 from Crypto.PublicKey import RSA
 import aiohttp
+from aiohttp.hdrs import ACCEPT
 from aiohttp.hdrs import CONTENT_TYPE
+from aiohttp.hdrs import ORIGIN
+from aiohttp.hdrs import REFERER
 from aiohttp.hdrs import SET_COOKIE
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher
 from cryptography.hazmat.primitives.ciphers import algorithms
 from cryptography.hazmat.primitives.ciphers import modes
 import homeassistant.util.ssl as ssl
+from yarl import URL
 
 from .const import DEFAULT_TIMEOUT_ERROR_RETRIES
 from .const import DEFAULT_TIMEOUT_SECONDS
@@ -576,7 +580,17 @@ class TplinkDecoApi:
             data = self._encode_outer_payload(data)
             headers = {CONTENT_TYPE: "application/x-www-form-urlencoded; charset=UTF-8"}
         else:
-            headers = {CONTENT_TYPE: "application/json"}
+            # Mirror the Deco web UI. Some firmware (e.g. Deco X60 over https)
+            # rejects authenticated LuCI calls that carry neither Origin nor
+            # Referer with HTTP 403, while login itself is exempt.
+            origin = str(URL(self._host).origin())
+            headers = {
+                CONTENT_TYPE: "application/json",
+                ACCEPT: "application/json, text/javascript, */*; q=0.01",
+                ORIGIN: origin,
+                REFERER: f"{origin}/webpages/index.html",
+                "X-Requested-With": "XMLHttpRequest",
+            }
         # Gebruik een dictionary voor cookies in plaats van een string in headers
         request_cookies = {}
         if self._cookie is not None:
@@ -700,6 +714,11 @@ class TplinkDecoApi:
                 self.clear_auth()
                 raise err
             if err.status == 403:
+                _LOGGER.debug(
+                    "%s 403 details: request headers=%s",
+                    context,
+                    sorted(h for h in headers if h.lower() != "cookie"),
+                )
                 self.clear_auth()
                 message = f"{context} Forbidden error: {err}"
                 raise ForbiddenException(message) from err
