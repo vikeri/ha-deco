@@ -145,7 +145,7 @@ def _patch_coordinators(deco_macs):
         deco_class,
         clients_class,
         (
-            patch("custom_components.deco_presence.async_get_clientsession"),
+            patch("custom_components.deco_presence.aiohttp.ClientSession"),
             patch("custom_components.deco_presence.TplinkDecoApi"),
             patch(
                 "custom_components.deco_presence.TplinkDecoUpdateCoordinator",

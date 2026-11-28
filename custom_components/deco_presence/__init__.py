@@ -22,8 +22,8 @@ from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers import restore_state
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
 import homeassistant.helpers.config_validation as cv
+import aiohttp
 
 from .api import TplinkDecoApi
 from .api import normalize_name
@@ -64,8 +64,12 @@ async def async_create_and_refresh_coordinators(
     else:
         device_list_interval_seconds = int(device_list_interval_seconds)
 
+    # A dedicated session: the integration manages the Deco's login cookie
+    # itself, so it must not share Home Assistant's cookie jar or pooled
+    # connections with other integrations.
+    session = aiohttp.ClientSession(cookie_jar=aiohttp.DummyCookieJar())
     api = TplinkDecoApi(
-        async_get_clientsession(hass),
+        session,
         config_data.get(CONF_HOST),
         config_data.get(CONF_USERNAME),
         config_data.get(CONF_PASSWORD),
@@ -80,10 +84,14 @@ async def async_create_and_refresh_coordinators(
         update_interval,
         device_list_interval_seconds=device_list_interval_seconds,
     )
-    if config_entry is None:
-        await deco_coordinator._async_update_data()
-    else:
-        await deco_coordinator.async_config_entry_first_refresh()
+    try:
+        if config_entry is None:
+            await deco_coordinator._async_update_data()
+        else:
+            await deco_coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await session.close()
+        raise
 
     # The node list can include the Decos themselves; they are not clients.
     if client_data:
@@ -182,6 +190,7 @@ async def async_unload_entry(hass: HomeAssistant, config_entry: ConfigEntry) -> 
     )
     await clients_coordinator.async_close()
     await deco_coordinator.api.async_logout()
+    await deco_coordinator.api.async_close_session()
 
     hass.data[DOMAIN].pop(config_entry.entry_id, None)
     return True

@@ -187,16 +187,16 @@ async def test_restore_fills_only_missing_attributes(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("setting", [None, False, True])
-@pytest.mark.parametrize("inherited_default", [False, True])
+@pytest.mark.parametrize("known_device", [False, True])
 async def test_tracker_default_applies_to_initial_and_later_discovery(
-    setting, inherited_default, monkeypatch
+    setting, known_device
 ):
-    monkeypatch.setattr(
-        device_tracker.ScannerEntity,
-        "entity_registry_enabled_default",
-        property(lambda self: inherited_default),
+    """Enabled on opt-in, or when HA already has a device with that MAC."""
+    registry = MagicMock()
+    registry.async_get_device.return_value = (
+        SimpleNamespace(config_entries={"another-integration"}) if known_device else None
     )
-    expected = setting is True or inherited_default
+    expected = setting is True or known_device
     first = TpLinkDecoClient("AA:BB:CC:DD:EE:01")
     second = TpLinkDecoClient("AA:BB:CC:DD:EE:02")
     clients = MagicMock()
@@ -225,7 +225,9 @@ async def test_tracker_default_applies_to_initial_and_later_discovery(
         await device_tracker.async_setup_entry(hass, entry, add_entities)
 
     (initial,) = add_entities.call_args.args[0]
-    assert initial.entity_registry_enabled_default is expected
+    initial.hass = MagicMock()
+    with patch.object(device_tracker.dr, "async_get", return_value=registry):
+        assert initial.entity_registry_enabled_default is expected
     (on_update,) = clients.async_add_listener.call_args.args
     connect.assert_called_once_with(hass, SIGNAL_CLIENT_ADDED, on_update)
     # Both subscriptions are released when the clients coordinator closes.
@@ -244,7 +246,9 @@ async def test_tracker_default_applies_to_initial_and_later_discovery(
     assert add_entities.call_count == 2
     (discovered,) = add_entities.call_args.args[0]
     assert discovered.unique_id == second.mac
-    assert discovered.entity_registry_enabled_default is expected
+    discovered.hass = MagicMock()
+    with patch.object(device_tracker.dr, "async_get", return_value=registry):
+        assert discovered.entity_registry_enabled_default is expected
 
 
 @pytest.mark.asyncio
@@ -297,3 +301,21 @@ def test_linked_tracker_without_name_omits_device_name():
     client = _online_client()
     client.name = None
     assert "name" not in _tracker(client).device_info
+
+
+def test_unlinked_or_unattached_tracker_is_disabled_without_opt_in():
+    tracker = _tracker(_online_client(), link=False)
+    assert tracker.entity_registry_enabled_default is False
+    linked = _tracker(_online_client())
+    linked.hass = None
+    assert linked.entity_registry_enabled_default is False
+
+
+def test_tracker_is_disabled_when_only_its_own_device_exists():
+    tracker = _tracker(_online_client())
+    tracker.hass = MagicMock()
+    tracker.platform = SimpleNamespace(config_entry=SimpleNamespace(entry_id="ours"))
+    registry = MagicMock()
+    registry.async_get_device.return_value = SimpleNamespace(config_entries={"ours"})
+    with patch.object(device_tracker.dr, "async_get", return_value=registry):
+        assert tracker.entity_registry_enabled_default is False

@@ -94,6 +94,9 @@ async def test_unload_cleans_up_after_platforms_unload():
     deco = _coordinator("deco", events)
     clients = _coordinator("clients", events, close=True)
     deco.api.async_logout = AsyncMock(side_effect=lambda: events.append("logout"))
+    deco.api.async_close_session = AsyncMock(
+        side_effect=lambda: events.append("close_session")
+    )
 
     async def unload_platforms(_entry, platforms):
         assert platforms == PLATFORMS
@@ -120,6 +123,7 @@ async def test_unload_cleans_up_after_platforms_unload():
         "clients_shutdown",
         "clients_close",
         "logout",
+        "close_session",
     ]
     assert entry.entry_id not in hass.data[DOMAIN]
 

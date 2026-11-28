@@ -192,6 +192,9 @@ async def _async_test_credentials(
             coordinators[COORDINATOR_DECOS_KEY].async_shutdown(),
             coordinators[COORDINATOR_CLIENTS_KEY].async_shutdown(),
         )
+        api = coordinators[COORDINATOR_DECOS_KEY].api
+        await api.async_logout()
+        await api.async_close_session()
         return {}, {}
     except TimeoutException:
         return {"base": "timeout_connect"}, {}

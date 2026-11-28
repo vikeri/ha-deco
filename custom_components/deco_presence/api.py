@@ -42,6 +42,7 @@ PKCS1_v1_5_HEADER_BYTES = 11
 
 _LOGGER: logging.Logger = logging.getLogger(__name__)
 LEGACY_ERROR_DECODING_PATTERN = re.compile(r"^<Error Decoding (.*)>$")
+STOK_PATTERN = re.compile(r"stok=[^/?&'\"\s]*")
 
 
 def normalize_name(name: str):
@@ -611,6 +612,8 @@ class TplinkDecoApi:
                     cookies=request_cookies,  # Gebruik de cookies parameter
                     ssl=self._ssl_context,
                 )
+                if response.status == 403:
+                    await self._log_forbidden(context, response)
                 response.raise_for_status()
 
                 # Some Deco firmwares 307-redirect every http:// request to
@@ -714,11 +717,6 @@ class TplinkDecoApi:
                 self.clear_auth()
                 raise err
             if err.status == 403:
-                _LOGGER.debug(
-                    "%s 403 details: request headers=%s",
-                    context,
-                    sorted(h for h in headers if h.lower() != "cookie"),
-                )
                 self.clear_auth()
                 message = f"{context} Forbidden error: {err}"
                 raise ForbiddenException(message) from err
@@ -809,6 +807,33 @@ class TplinkDecoApi:
                 _LOGGER.debug("Logout failed: %s", err)
             finally:
                 self.clear_auth()
+
+    async def _log_forbidden(self, context: str, response) -> None:
+        """Log what was actually sent and answered on a 403, without secrets."""
+        sent = response.request_info.headers
+        cookie_names = sorted(
+            part.split("=", 1)[0].strip()
+            for part in sent.get("Cookie", "").split(";")
+            if part.strip()
+        )
+        try:
+            body = (await response.text(errors="replace"))[:300]
+        except Exception as err:  # noqa: BLE001 - diagnostics must not raise
+            body = f"<unreadable: {type(err).__name__}>"
+        _LOGGER.warning(
+            "%s got 403. Sent headers=%s cookies=%s stok_in_url=%s. "
+            "Response headers=%s body=%r",
+            context,
+            sorted(k for k in sent if k.lower() != "cookie"),
+            cookie_names,
+            bool(self._stok) and f";stok={self._stok}/" in str(response.request_info.url),
+            {k: v for k, v in response.headers.items() if k.lower() != "set-cookie"},
+            STOK_PATTERN.sub("stok=<redacted>", body),
+        )
+
+    async def async_close_session(self) -> None:
+        """Close the HTTP session owned by this API client."""
+        await self._session.close()
 
     def _check_authenticated_data_error_code(self, context: str, data: dict) -> None:
         """Check an authenticated response and recover from an expired session."""

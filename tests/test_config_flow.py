@@ -261,6 +261,8 @@ def test_schema_defaults_fall_back_for_invalid_stored_intervals(
 @pytest.mark.asyncio
 async def test_credentials_check_shuts_down_coordinators_on_success():
     decos = MagicMock(async_shutdown=AsyncMock())
+    decos.api.async_logout = AsyncMock()
+    decos.api.async_close_session = AsyncMock()
     clients = MagicMock(async_shutdown=AsyncMock())
     hass = MagicMock()
 
@@ -279,6 +281,9 @@ async def test_credentials_check_shuts_down_coordinators_on_success():
     create.assert_awaited_once_with(hass, _data())
     decos.async_shutdown.assert_awaited_once_with()
     clients.async_shutdown.assert_awaited_once_with()
+    # The probe session is logged out and its dedicated HTTP session closed.
+    decos.api.async_logout.assert_awaited_once_with()
+    decos.api.async_close_session.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

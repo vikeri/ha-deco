@@ -10,6 +10,7 @@ from homeassistant.components.device_tracker.const import SourceType
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -131,10 +132,22 @@ class DecoClientDeviceTracker(CoordinatorEntity, RestoreEntity, ScannerEntity):
 
     @property
     def entity_registry_enabled_default(self) -> bool:
-        """Opt in to enabling new trackers, or keep Home Assistant's default."""
-        return (
-            self._enable_new_client_tracker or super().entity_registry_enabled_default
+        """Enable new trackers on opt-in, or when HA already knows the MAC.
+
+        Spelled out rather than inherited: Home Assistant's own rule changed
+        between versions (older versions enable any tracker with device info).
+        """
+        if self._enable_new_client_tracker:
+            return True
+        if not self._link_client_devices or self.hass is None:
+            return False
+        device = dr.async_get(self.hass).async_get_device(
+            connections={(CONNECTION_NETWORK_MAC, self._mac_address)}
         )
+        # Home Assistant creates our own device (from device_info) before it
+        # asks this, so only a device another integration knows counts.
+        own_entry = getattr(getattr(self.platform, "config_entry", None), "entry_id", None)
+        return device is not None and bool(device.config_entries - {own_entry})
 
     async def async_added_to_hass(self):
         """Run when entity about to be added."""
