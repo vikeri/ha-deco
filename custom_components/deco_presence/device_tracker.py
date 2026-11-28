@@ -10,6 +10,8 @@ from homeassistant.components.device_tracker.const import SourceType
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
+from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.restore_state import RestoreEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -157,6 +159,19 @@ class DecoClientDeviceTracker(CoordinatorEntity, RestoreEntity, ScannerEntity):
     def mac_address(self) -> str | None:
         """Return the MAC when Home Assistant should link this client."""
         return self._mac_address if self._link_client_devices else None
+
+    @property
+    def device_info(self) -> DeviceInfo | None:
+        """Describe the tracked client by MAC, as Home Assistant 2027.11 requires.
+
+        Without MAC linking the tracker has no device, so no device info.
+        """
+        if not self._link_client_devices:
+            return None
+        info = DeviceInfo(connections={(CONNECTION_NETWORK_MAC, self._mac_address)})
+        if self._attr_name:
+            info["name"] = self._attr_name
+        return info
 
     @property
     def unique_id(self) -> str:

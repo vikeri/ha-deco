@@ -374,7 +374,8 @@ logger:
               str(requests - ALLOWED_DECO_REQUESTS))
         log = (config_dir / "home-assistant.log").read_text()
         bad = [line for line in log.splitlines()
-               if ("ERROR" in line or "Traceback" in line) and "deco_presence" in line]
+               if ("ERROR" in line or "Traceback" in line or "does not provide device info" in line)
+               and "deco_presence" in line]
         check("no errors from deco_presence in the HA log", not bad, "\n".join(bad[:5]))
         deco_errors = [line for line in (config_dir / "fake_deco.log").read_text().splitlines() if "Rejected" in line or "Unhandled" in line]
         check("fake Deco never rejected a malformed request", not deco_errors, "\n".join(deco_errors[:5]))

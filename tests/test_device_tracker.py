@@ -277,3 +277,23 @@ async def test_setup_passes_naming_and_link_settings_to_trackers(setting):
     expected_mac = None if setting is False else CLIENT_MAC
     assert tracker.mac_address == expected_mac
     assert tracker.extra_state_attributes[ATTR_DECO_DEVICE] == "Lounge"
+
+
+def test_linked_tracker_describes_its_device_by_mac():
+    """HA 2027.11 drops the fallback; trackers must provide MAC device info."""
+    from homeassistant.helpers.device_registry import CONNECTION_NETWORK_MAC
+
+    client = _online_client()
+    info = _tracker(client, prefix="Deco").device_info
+    assert info["connections"] == {(CONNECTION_NETWORK_MAC, client.mac)}
+    assert info["name"] == f"Deco {client.name}"
+
+
+def test_unlinked_tracker_has_no_device_info():
+    assert _tracker(_online_client(), link=False).device_info is None
+
+
+def test_linked_tracker_without_name_omits_device_name():
+    client = _online_client()
+    client.name = None
+    assert "name" not in _tracker(client).device_info
