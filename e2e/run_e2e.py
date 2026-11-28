@@ -166,7 +166,6 @@ async def deco(session: aiohttp.ClientSession, method: str, path: str, json=None
 def flow_data(**overrides):
     data = {
         "host": DECO,
-        "username": USERNAME,
         "password": PASSWORD,
         "interval_seconds": str(SCAN_INTERVAL),
         "device_list_interval": SCAN_INTERVAL,
@@ -226,6 +225,8 @@ logger:
         fields = {f["name"] for f in flow.get("data_schema", [])}
         check("form has no leftover non-tracking options",
               not fields & {"syslog_enabled", "experimental_wifi_optimization", "deco_prefix", "expose_wifi_ssids"}, str(fields))
+        check("form has no username field (browser autofill can't break signing)",
+              "username" not in fields, str(fields))
         _, res = await hass.req("POST", f"/api/config/config_entries/flow/{flow['flow_id']}", flow_data(password="wrong"))
         check("wrong password is rejected with invalid_auth", res.get("errors") == {"base": "invalid_auth"}, str(res))
         _, res = await hass.req("POST", f"/api/config/config_entries/flow/{flow['flow_id']}", flow_data())

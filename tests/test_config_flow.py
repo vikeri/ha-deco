@@ -9,7 +9,6 @@ from unittest.mock import patch
 from homeassistant.components.device_tracker.const import CONF_SCAN_INTERVAL
 from homeassistant.const import CONF_HOST
 from homeassistant.const import CONF_PASSWORD
-from homeassistant.const import CONF_USERNAME
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.exceptions import ConfigEntryNotReady
@@ -32,7 +31,6 @@ from custom_components.deco_presence.exceptions import TimeoutException
 def _data(interval=30):
     return {
         CONF_HOST: "http://192.0.2.1",
-        CONF_USERNAME: "admin",
         CONF_PASSWORD: "test-password",
         CONF_SCAN_INTERVAL: "30",
         CONF_DEVICE_LIST_INTERVAL: interval,
@@ -216,7 +214,7 @@ async def test_reauth_keeps_name_settings():
         config_flow, "_async_test_credentials", AsyncMock(return_value=({}, {}))
     ) as check:
         result = await flow.async_step_reauth_confirm(
-            {CONF_USERNAME: "admin", CONF_PASSWORD: "new-password"}
+            {CONF_PASSWORD: "new-password"}
         )
 
     assert result == {"type": "abort"}
@@ -444,7 +442,6 @@ async def test_reauth_shows_confirm_form_and_reports_errors():
     assert result["type"] == "form"
     assert result["step_id"] == "reauth_confirm"
     assert vol.Schema(result["data_schema"].schema)({}) == {
-        CONF_USERNAME: "admin",
         CONF_PASSWORD: "test-password",
     }
 
@@ -454,7 +451,7 @@ async def test_reauth_shows_confirm_form_and_reports_errors():
         AsyncMock(return_value=({"base": "invalid_auth"}, {})),
     ):
         result = await flow.async_step_reauth_confirm(
-            {CONF_USERNAME: "admin", CONF_PASSWORD: "wrong"}
+            {CONF_PASSWORD: "wrong"}
         )
 
     assert result["type"] == "form"

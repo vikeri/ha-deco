@@ -2,10 +2,9 @@
   "config": {
     "step": {
       "user": {
-        "description": "Use the credentials for the Deco admin web portal.",
+        "description": "Use the Deco owner (TP-Link ID) password, the same one the Deco web admin page asks for.",
         "data": {
           "host": "Host",
-          "username": "Username",
           "password": "Password",
           "interval_seconds": "Seconds between client updates",
           "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",
@@ -22,7 +21,6 @@
       "reauth_confirm": {
         "description": "Problem with login credentials. This may be caused by logging in on a separate device.",
         "data": {
-          "username": "Username",
           "password": "Password"
         }
       }
@@ -42,10 +40,9 @@
   "options": {
     "step": {
       "init": {
-        "description": "Use the credentials for the Deco admin web portal.",
+        "description": "Use the Deco owner (TP-Link ID) password, the same one the Deco web admin page asks for.",
         "data": {
           "host": "Host",
-          "username": "Username",
           "password": "Password",
           "interval_seconds": "Seconds between client updates",
           "device_list_interval": "Seconds between Deco node list updates (0 disables automatic updates after startup)",

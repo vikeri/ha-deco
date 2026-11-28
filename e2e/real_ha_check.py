@@ -60,7 +60,7 @@ logger:
             "POST",
             f"/api/config/config_entries/flow/{flow['flow_id']}",
             {
-                "host": host, "username": "admin", "password": password,
+                "host": host, "password": password,
                 "interval_seconds": "30", "device_list_interval": 30, "consider_home": 180,
                 "timeout_error_retries": 1, "timeout_seconds": 30, "verify_ssl": False,
                 "link_client_devices": True, "enable_new_client_trackers": True,

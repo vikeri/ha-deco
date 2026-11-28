@@ -6,6 +6,10 @@ from homeassistant.components.device_tracker.const import (
 
 DOMAIN = "deco_presence"
 
+# The Deco signs requests with md5("admin" + owner password); its own web UI
+# hardcodes "admin" and has no username field, so neither do we.
+DECO_USERNAME = "admin"
+
 COORDINATOR_CLIENTS_KEY = "clients"
 COORDINATOR_DECOS_KEY = "decos"
 

@@ -11,7 +11,6 @@ from homeassistant.components.device_tracker.const import CONF_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.const import CONF_PASSWORD
-from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -45,7 +44,6 @@ SCAN_INTERVAL_OPTIONS = [10, 30, 60, 120]
 SCAN_INTERVAL_SELECTOR_OPTIONS = [str(value) for value in SCAN_INTERVAL_OPTIONS]
 CONNECTION_SETTINGS = (
     CONF_HOST,
-    CONF_USERNAME,
     CONF_PASSWORD,
     CONF_VERIFY_SSL,
 )
@@ -99,7 +97,6 @@ def _get_auth_schema(data: dict[str:Any]):
     if data is None:
         data = {}
     return {
-        vol.Required(CONF_USERNAME, default=data.get(CONF_USERNAME, "admin")): str,
         vol.Required(CONF_PASSWORD, default=data.get(CONF_PASSWORD, "")): str,
     }
 

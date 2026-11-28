@@ -18,7 +18,6 @@ from homeassistant.components.device_tracker.const import CONF_SCAN_INTERVAL
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.const import CONF_PASSWORD
-from homeassistant.const import CONF_USERNAME
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry
 from homeassistant.helpers import restore_state
@@ -34,6 +33,7 @@ from .const import CONF_VERIFY_SSL
 from .const import COORDINATOR_CLIENTS_KEY
 from .const import COORDINATOR_DECOS_KEY
 from .const import DEFAULT_CONSIDER_HOME
+from .const import DECO_USERNAME
 from .const import DEFAULT_SCAN_INTERVAL
 from .const import DOMAIN
 from .const import PLATFORMS
@@ -71,7 +71,7 @@ async def async_create_and_refresh_coordinators(
     api = TplinkDecoApi(
         session,
         config_data.get(CONF_HOST),
-        config_data.get(CONF_USERNAME),
+        DECO_USERNAME,
         config_data.get(CONF_PASSWORD),
         config_data.get(CONF_VERIFY_SSL),
         config_data.get(CONF_TIMEOUT_ERROR_RETRIES),
