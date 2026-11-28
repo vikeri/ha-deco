@@ -72,7 +72,8 @@ class FakeDeco:
         self.password_key = RSA.generate(1024)
         self.sign_key = RSA.generate(1024)
         self.seq = secrets.randbelow(10**9)
-        self.sessions: dict[str, str] = {}  # sysauth cookie -> stok
+        self.sessions: dict[str, dict] = {}  # sysauth cookie -> stok, AES key/IV
+        self.forbidden: list[str] = []
         self.attempts_allowed = 10
         self.request_log: list[str] = []
         self.decos = [
@@ -108,8 +109,15 @@ class FakeDeco:
 
     # -- helpers -------------------------------------------------------------
     def _verify_signed(
-        self, body: str, check_hash: bool = True
+        self, body: str, *, is_login: bool, session: dict | None = None
     ) -> tuple[bytes, bytes, dict]:
+        """Check a sign/data request the way the Deco web UI's tpEncrypt.js builds it.
+
+        Login: sign = RSA("k=<key>&i=<iv>&h=<md5(admin+pw)>&s=<seq+len(data)>").
+        After login: sign = RSA("h=...&s=..."); the AES key/IV are the ones
+        bound to the session at login. Like a Deco X60, a post-login sign that
+        repeats k/i is answered with 403.
+        """
         form = parse_qs(body, strict_parsing=True)
         sign_hex = form["sign"][0]
         data = form["data"][0]
@@ -117,24 +125,25 @@ class FakeDeco:
             part.split("=", 1)
             for part in _rsa_decrypt_blocks(self.sign_key, sign_hex).decode().split("&")
         )
-        expected_hash = hashlib.md5(
-            f"{self.username}{self.password}".encode()
-        ).hexdigest()
-        if check_hash and sign["h"] != expected_hash:
-            raise PermissionError("bad credential hash in sign")
         if int(sign["s"]) != self.seq + len(data):
             raise ValueError(f"bad seq: {sign['s']} != {self.seq}+{len(data)}")
-        key, iv = sign["k"].encode(), sign["i"].encode()
+        if is_login:
+            # Login is judged on the RSA-encrypted password (-5002), not on h.
+            key, iv = sign["k"].encode(), sign["i"].encode()
+        else:
+            if "k" in sign or "i" in sign:
+                raise PermissionError("AES key/IV repeated in a post-login sign")
+            expected_hash = hashlib.md5(
+                f"{self.username}{self.password}".encode()
+            ).hexdigest()
+            if sign["h"] != expected_hash:
+                raise PermissionError("bad credential hash in sign")
+            key, iv = session["key"], session["iv"]
         payload = json.loads(_aes_decrypt(key, iv, data))
         return key, iv, payload
 
     def _encrypted(self, key: bytes, iv: bytes, obj: dict) -> web.Response:
         return web.json_response({"data": _aes_encrypt(key, iv, json.dumps(obj).encode())})
-
-    def _check_session(self, request: web.Request, stok: str) -> None:
-        cookie = request.cookies.get("sysauth")
-        if cookie is None or self.sessions.get(cookie) != stok:
-            raise PermissionError("no valid session")
 
     # -- handlers ------------------------------------------------------------
     async def luci(self, request: web.Request) -> web.Response:
@@ -155,17 +164,26 @@ class FakeDeco:
                 result = {"key": [f"{k.n:x}", f"{k.e:x}"], "seq": self.seq}
             return web.json_response({"error_code": 0, "result": result})
 
+        is_login = path == "login" and form == "login"
+        session = None
+        if not is_login:
+            session = self.sessions.get(request.cookies.get("sysauth"))
+            if session is None or session["stok"] != stok:
+                return web.json_response({"error_code": -5002})
+
         try:
-            # Login is judged on the RSA-encrypted password (-5002), like a real Deco.
-            is_login = path == "login" and form == "login"
-            key, iv, payload = self._verify_signed(body, check_hash=not is_login)
-        except PermissionError:
+            key, iv, payload = self._verify_signed(
+                body, is_login=is_login, session=session
+            )
+        except PermissionError as err:
+            _LOGGER.warning("403 for %s: %s", path, err)
+            self.forbidden.append(f"{path}?form={form}: {err}")
             raise web.HTTPForbidden()
         except Exception as err:  # malformed request = client bug
             _LOGGER.error("Rejected request to %s: %s", path, err)
             raise web.HTTPBadRequest(text=str(err))
 
-        if path == "login" and form == "login":
+        if is_login:
             password = _rsa_decrypt_blocks(
                 self.password_key, payload["params"]["password"]
             ).decode()
@@ -181,17 +199,12 @@ class FakeDeco:
                 )
             new_stok = secrets.token_hex(16)
             cookie = secrets.token_hex(16)
-            self.sessions[cookie] = new_stok
+            self.sessions[cookie] = {"stok": new_stok, "key": key, "iv": iv}
             resp = self._encrypted(
                 key, iv, {"error_code": 0, "result": {"stok": new_stok}}
             )
-            resp.headers["Set-Cookie"] = f"sysauth={cookie}; path=/cgi-bin/luci/"
+            resp.headers["Set-Cookie"] = f"sysauth={cookie}; path=/cgi-bin/luci"
             return resp
-
-        try:
-            self._check_session(request, stok)
-        except PermissionError:
-            return self._encrypted(key, iv, {"error_code": -5002})
 
         if path == "admin/device" and form == "device_list":
             return self._encrypted(
@@ -228,6 +241,7 @@ class FakeDeco:
             {
                 "clients": self.clients,
                 "sessions": len(self.sessions),
+                "forbidden": self.forbidden,
                 "requests": self.request_log,
             }
         )

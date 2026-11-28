@@ -376,7 +376,7 @@ class TplinkDecoApi:
                 context,
                 f"{self._host}/cgi-bin/luci/;stok=/login",
                 params={"form": "login"},
-                data=self._encode_payload(login_payload),
+                data=self._encode_payload(login_payload, is_login=True),
             )
         except ForbiddenException as err:
             raise LoginForbiddenException(
@@ -729,16 +729,16 @@ class TplinkDecoApi:
             )
             raise err
 
-    def _encode_payload(self, payload: Any):
+    def _encode_payload(self, payload: Any, is_login: bool = False):
         if self._outer_id is not None:
             return json.dumps(payload, separators=(",", ":"))
         data = self._encode_data(payload)
-        sign = self._encode_sign(len(data))
+        sign = self._encode_sign(len(data), is_login)
         # Must URI encode data after calculating data length
         payload = f"sign={sign}&data={quote_plus(data)}"
         return payload
 
-    def _encode_sign(self, data_len: int):
+    def _encode_sign(self, data_len: int, is_login: bool = False):
         if self._seq is None:
             self.clear_auth()
             message = "_seq is None"
@@ -747,9 +747,12 @@ class TplinkDecoApi:
         auth_hash = (
             hashlib.md5(f"{self._username}{self._password}".encode()).digest().hex()
         )
-        sign_text = (
-            f"k={self._aes_key}&i={self._aes_iv}&h={auth_hash}&s={seq_with_data_len}"
-        )
+        # Like the Deco web UI (tpEncrypt.js getSignature): the AES key and IV
+        # travel only in the login signature. Some firmware (e.g. Deco X60)
+        # answers 403 to authenticated requests whose signature repeats them.
+        sign_text = f"h={auth_hash}&s={seq_with_data_len}"
+        if is_login:
+            sign_text = f"k={self._aes_key}&i={self._aes_iv}&{sign_text}"
         sign = rsa_encrypt(self._sign_rsa_n, self._sign_rsa_e, sign_text.encode())
         return sign
 

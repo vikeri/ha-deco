@@ -366,7 +366,10 @@ logger:
         await hass.req("DELETE", f"/api/config/config_entries/entry/{res['result']['entry_id']}")
 
         print("\n9. Audit")
-        requests = set((await deco(s, "GET", "/_control/state"))["requests"])
+        state = await deco(s, "GET", "/_control/state")
+        check("Deco never answered 403 (signature matches the web UI)", not state["forbidden"],
+              "; ".join(state["forbidden"][:3]))
+        requests = set(state["requests"])
         check("integration only called login/device_list/client_list/logout", requests <= ALLOWED_DECO_REQUESTS,
               str(requests - ALLOWED_DECO_REQUESTS))
         log = (config_dir / "home-assistant.log").read_text()
